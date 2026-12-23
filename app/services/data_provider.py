@@ -26,6 +26,14 @@ PLANNED_EVENT_FALLBACK_KWH = {
 }
 DEFAULT_EVENT_FALLBACK_KWH = 0.5
 HORIZON_HOURS = 48
+# Trailing window used to learn the half-hour-of-day demand profile. Holiday
+# days are excluded from it (see `five_min` below), so the window must be long
+# enough to still contain normal days after a trip.
+DEMAND_LOOKBACK_DAYS = 14
+# Recency half-life (days) for the learned profile. A flat 7-day mean treated a
+# heat pump that runs a few evenings a week as ~0.1 kWh/slot and left the
+# battery pinned at the 20% floor through the 41.58p peak (2026-12-10..22).
+DEMAND_RECENCY_HALF_LIFE_DAYS = 3.0
 
 
 def _holiday_active(session, site_id: str) -> bool:
@@ -96,15 +104,56 @@ def get_optimiser_inputs(site_id: str) -> pd.DataFrame:
     session = SessionLocal()
     try:
         sql = text("""
-        WITH five_min AS (
+        WITH holiday_days AS (
+            -- Holiday mode writes real baseload into historic_energy_data via
+            -- fetch-demand. Those days are not representative of an occupied
+            -- house and must not drag the demand profile down for days after
+            -- holiday mode is switched off (2026-12-03..09 → 10..22).
+            SELECT generate_series(
+                date_trunc('day', s.holiday_until AT TIME ZONE 'Europe/London'),
+                date_trunc('day', now() AT TIME ZONE 'Europe/London'),
+                interval '1 day'
+            )::date AS day_local
+            FROM sites s WHERE s.id = :site_id AND s.holiday_until IS NOT NULL
+        ),
+
+        five_min AS (
             SELECT 
                 period_end, 
                 SUM(value) AS value_kw
             FROM public.historic_energy_data
             WHERE variable = 'loadsPower'
-            AND period_end >= now() - interval '7 days'
+            AND period_end >= now() - (:lookback_days * interval '1 day')
             AND site_id = :site_id
+            AND NOT EXISTS (
+                SELECT 1 FROM holiday_days hd
+                WHERE hd.day_local = (period_end AT TIME ZONE 'Europe/London')::date
+            )
             GROUP BY period_end
+        ),
+
+        daily_slot_kwh AS (
+            -- One row per (local day, local half-hour slot): total energy in
+            -- that slot on that day. Needed for the upper-tail profile below.
+            SELECT
+                (period_end AT TIME ZONE 'Europe/London')::date AS day_local,
+                floor(date_part('hour', period_end AT TIME ZONE 'Europe/London') * 2
+                    + date_part('minute', period_end AT TIME ZONE 'Europe/London') / 30) AS hh_slot,
+                SUM(value_kw) / 12.0 AS slot_kwh
+            FROM five_min
+            GROUP BY 1, 2
+        ),
+
+        slot_upper AS (
+            -- Upper tail (90th percentile) of daily slot totals. A mean washes
+            -- out intermittent large loads like a heat pump that runs on ~2
+            -- evenings out of 7; the LP plans for the mean and enters the
+            -- 41.58p peak empty. This is the cheap, ML-free way to size the
+            -- forecast for a load that actually happens.
+            SELECT hh_slot,
+                   percentile_cont(0.90) WITHIN GROUP (ORDER BY slot_kwh) AS upper_kwh
+            FROM daily_slot_kwh
+            GROUP BY hh_slot
         ),
 
         half_hour_history AS (
@@ -113,20 +162,33 @@ def get_optimiser_inputs(site_id: str) -> pd.DataFrame:
             -- historical 18:00 all year (it was UTC-vs-local drift before the
             -- 2026-10-26 UTC migration: an hour out through BST).
             SELECT
-                floor(date_part('hour', period_end AT TIME ZONE 'Europe/London') * 2
-                    + date_part('minute', period_end AT TIME ZONE 'Europe/London') / 30) AS hh_slot,
-                AVG(value_kw) / 2.0 AS avg_kwh,
+                weighted.hh_slot,
+                SUM(value_kw * weight) / NULLIF(SUM(weight), 0) / 2.0 AS avg_kwh,
+                GREATEST(
+                    SUM(value_kw * weight) / NULLIF(SUM(weight), 0) / 2.0,
+                    COALESCE(u.upper_kwh, 0)
+                ) AS demand_kwh,
                 -- Median of the same slot. Robust to the occasional big run, which
                 -- matters once planned events are added on top: a mean already
                 -- contains the routine appliance use, so mean + events double-counts.
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY value_kw) / 2.0 AS median_kwh,
                 -- Baseload floor: the 20th percentile of the 5-min samples in
-                -- this half-hour-of-day slot over the trailing 7 days. This is
+                -- this half-hour-of-day slot over the trailing window. This is
                 -- the always-on load (fridge/router/standby) with appliance
                 -- events stripped out. Used by holiday mode.
                 percentile_cont(0.2) WITHIN GROUP (ORDER BY value_kw) / 2.0 AS base_kwh
-            FROM five_min
-            GROUP BY hh_slot
+            FROM (
+                SELECT
+                    period_end,
+                    value_kw,
+                    power(2.0, -extract(epoch FROM (now() - period_end)) / 86400.0
+                                / :half_life_days) AS weight,
+                    floor(date_part('hour', period_end AT TIME ZONE 'Europe/London') * 2
+                        + date_part('minute', period_end AT TIME ZONE 'Europe/London') / 30) AS hh_slot
+                FROM five_min
+            ) weighted
+            LEFT JOIN slot_upper u ON u.hh_slot = weighted.hh_slot
+            GROUP BY weighted.hh_slot, u.upper_kwh
         ),
 
         -- 7-day time-of-day average of historical Agile prices, used to fill
@@ -167,6 +229,7 @@ def get_optimiser_inputs(site_id: str) -> pd.DataFrame:
             ph.avg_import_price AS avg_import_price,
             ph.avg_export_price AS avg_export_price,
             COALESCE(h.avg_kwh, 0.3) AS demand_avg,
+            COALESCE(h.demand_kwh, 0.3) AS demand_upper,
             COALESCE(h.median_kwh, 0.3) AS demand_median,
             COALESCE(h.base_kwh, 0.3) AS demand_base
         FROM forecast_series f
@@ -181,7 +244,11 @@ def get_optimiser_inputs(site_id: str) -> pd.DataFrame:
             ON f.hh_slot = ph.hh_slot
         ORDER BY f.period_end;
         """)
-        result = session.execute(sql, {"site_id": site_id})
+        result = session.execute(sql, {
+            "site_id": site_id,
+            "lookback_days": DEMAND_LOOKBACK_DAYS,
+            "half_life_days": DEMAND_RECENCY_HALF_LIFE_DAYS,
+        })
         # Use SQLAlchemy result mappings for robust dict conversion
         try:
             mapped = result.mappings().all()
@@ -219,21 +286,23 @@ def get_optimiser_inputs(site_id: str) -> pd.DataFrame:
 
         # Demand baseline.
         #
-        # Normal mode: the learned 7-day half-hour-of-day profile. Mean is the
-        # default because it is the measured-better choice today (the audit found
-        # it still under-forecasts by ~18%, so a median would widen that gap until
-        # appliance logging is routine). Set DEMAND_BASELINE=median to A/B it in
-        # the forecast harness — median is the right baseline *once* planned
-        # events are reliably logged, because a mean already contains the routine
-        # and adding events on top of it double-counts.
+        # Normal mode (default "upper"): max(recency-weighted mean, 90th
+        # percentile of daily slot totals) over the trailing window, excluding
+        # holiday days. The upper tail is the fallback for an intermittent
+        # large load (the heat pump) that a mean averages away; see 2026-12-23
+        # for why: 7-day mean 0.21 kWh/slot vs 1.49 kWh actual at 18:00.
+        # Set DEMAND_BASELINE=mean or median to A/B the older baselines.
         #
         # Holiday mode: collapse to the baseload floor (the house is empty).
+        baseline = os.environ.get("DEMAND_BASELINE", "upper").lower()
         if _holiday_active(session, site_id):
             df["demand"] = df["demand_base"].astype(float)
-        elif os.environ.get("DEMAND_BASELINE", "mean").lower() == "median":
+        elif baseline == "median":
             df["demand"] = df["demand_median"].astype(float)
-        else:
+        elif baseline == "mean":
             df["demand"] = df["demand_avg"].astype(float)
+        else:
+            df["demand"] = df["demand_upper"].astype(float)
 
         # Planned events apply in *every* mode. They used to be holiday-only, so a
         # logged heating or Cosy run silently did nothing to a normal day's plan —
