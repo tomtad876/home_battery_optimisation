@@ -16,5 +16,5 @@ cryptography
 pytest
 pytest-asyncio
 matplotlib
-sentry-sdk[fastapi]
+sentry-sdk[fastapi]<3
 
