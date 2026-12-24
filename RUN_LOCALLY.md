@@ -65,7 +65,7 @@ You should see:
 2. **Battery Capacity** – Your actual battery capacity (5 kWh for Tom's setup — check the settings page)
 3. **Initial SOC** – Set to current battery state (e.g. 50%)
 4. **SOC Bounds** – Min 20%, Max 90% (default, adjust if needed)
-5. **Power Limits** – Charge/discharge power (default 3 kW each)
+5. **Power Limits** – Charge power (default 2 kW, the inverter/battery cap) and discharge power (default 3 kW)
 6. **Export Price** – Pulled dynamically from Agile outgoing rates (or a flat SEG rate if configured; no manual entry needed)
 
 ### Click "Optimise"

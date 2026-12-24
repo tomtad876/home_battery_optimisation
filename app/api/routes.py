@@ -25,11 +25,12 @@ router = APIRouter()
 
 # Canonical battery defaults. Fallbacks only — the saved battery row is the
 # source of truth; these apply when a user has no battery row yet or a field is
-# missing. Matches Tom's 5 kWh / 3 kW setup (the only real device today) and the
-# docs (RUN_LOCALLY.md, README.md).
+# missing. Matches Tom's 5 kWh setup (2 kW max charge, measured 2026-12-24:
+# the FoxESS EP5 BMS caps charging at ~10 A / 2.05 kW despite the inverter's
+# 40 A setting) and the docs (RUN_LOCALLY.md, README.md).
 DEFAULT_BATTERY = {
     "capacity_kwh": 5.0,
-    "max_charge_kw": 3.0,
+    "max_charge_kw": 2.0,
     "max_discharge_kw": 3.0,
     "min_soc_pct": 20.0,
     "max_soc_pct": 100.0,
@@ -131,7 +132,7 @@ def patch_my_site(req: UpdateSiteRequest, user: dict = Depends(verify_token)):
 class CreateBatteryRequest(BaseModel):
     site_id: str
     capacity_kwh: float = 5.0
-    max_charge_kw: float = 3.0
+    max_charge_kw: float = 2.0
     max_discharge_kw: float = 3.0
     min_soc_pct: float = 20.0
     max_soc_pct: float = 100.0
@@ -424,7 +425,7 @@ def optimise_mvp(req: MVPOptimiseRequest, user: dict = Depends(verify_token)):
     # truth), with explicit request values as overrides — never a hardcoded
     # 5 kWh / 3 kW. Previously the frontend had to remember to send these and
     # the model defaults silently mis-optimised any battery that wasn't
-    # 5 kWh / 3 kW / 20–100%.
+    # 5 kWh / 2 kW charge / 3 kW discharge / 20–100%.
     battery = get_user_battery(user_id)
     batt_capacity = _resolve_battery_param(req.battery_capacity_kwh, battery, "capacity_kwh")
     batt_min_soc = _resolve_battery_param(req.min_soc_pct, battery, "min_soc_pct")
@@ -729,7 +730,7 @@ class InternalOptimiseRequest(BaseModel):
     initial_soc_pct: float = 50.0
     min_soc_pct: float = 20.0
     max_soc_pct: float = 100.0
-    charge_power_kw: float = 3.0
+    charge_power_kw: float = 2.0
     discharge_power_kw: float = 3.0
 
 

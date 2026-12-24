@@ -36,7 +36,7 @@ DISCHARGE_EFFICIENCY = 0.95
 
 DEFAULT_BATTERY = {
     "capacity_kwh": 5.0,
-    "max_charge_kw": 3.0,
+    "max_charge_kw": 2.0,
     "max_discharge_kw": 3.0,
     "min_soc_pct": 20.0,
     "max_soc_pct": 100.0,

@@ -141,7 +141,7 @@ def mvp_cost_minimiser(
     initial_soc_pct: float = 50.0,
     min_soc_pct: float = 20.0,
     max_soc_pct: float = 100.0,
-    charge_power_kw: float = 3.0,
+    charge_power_kw: float = 2.0,
     discharge_power_kw: float = 3.0,
     salvage_value_pence: float | None = None,
     charge_efficiency: float = DEFAULT_CHARGE_EFFICIENCY,

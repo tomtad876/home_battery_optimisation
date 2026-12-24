@@ -41,7 +41,7 @@ export default function SettingsPage() {
   const [octopusAccountNumber, setOctopusAccountNumber] = useState('');
 
   const [capacityKwh, setCapacityKwh] = useState('5.0');
-  const [maxChargeKw, setMaxChargeKw] = useState('3.0');
+  const [maxChargeKw, setMaxChargeKw] = useState('2.0');
   const [maxDischargeKw, setMaxDischargeKw] = useState('3.0');
   const [minSocPct, setMinSocPct] = useState('20');
   const [maxSocPct, setMaxSocPct] = useState('100');
@@ -104,7 +104,7 @@ export default function SettingsPage() {
           body: {
             site_id: site.id,
             capacity_kwh: 5.0,
-            max_charge_kw: 3.0,
+            max_charge_kw: 2.0,
             max_discharge_kw: 3.0,
             min_soc_pct: 20.0,
             max_soc_pct: 100.0,
@@ -125,7 +125,7 @@ export default function SettingsPage() {
         setOctopusApiKey(config.octopus_api_key || '');
         setOctopusAccountNumber(config.octopus_account_number || '');
         setCapacityKwh(String(battery.capacity_kwh ?? '5.0'));
-        setMaxChargeKw(String(battery.max_charge_kw ?? '3.0'));
+        setMaxChargeKw(String(battery.max_charge_kw ?? '2.0'));
         setMaxDischargeKw(String(battery.max_discharge_kw ?? '3.0'));
         setMinSocPct(String(battery.min_soc_pct ?? '20'));
         setMaxSocPct(String(battery.max_soc_pct ?? '100'));
@@ -212,7 +212,7 @@ export default function SettingsPage() {
         accessToken,
         body: {
           capacity_kwh: parseFloat(capacityKwh) || 5.0,
-          max_charge_kw: parseFloat(maxChargeKw) || 3.0,
+          max_charge_kw: parseFloat(maxChargeKw) || 2.0,
           max_discharge_kw: parseFloat(maxDischargeKw) || 3.0,
           min_soc_pct: parseFloat(minSocPct) || 20,
           max_soc_pct: parseFloat(maxSocPct) || 100,

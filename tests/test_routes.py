@@ -288,6 +288,37 @@ class TestOptimiserRoute:
         # initial SOC falls back to live SOC from the (mocked) realtime call
         assert kwargs["initial_soc_pct"] == 50.0
 
+    def test_default_charge_limit_is_2kw(self):
+        """The FoxESS EP5 BMS caps charging at ~2.05 kW, so 2 kW is the default."""
+        from app.api import routes
+        assert routes.DEFAULT_BATTERY["max_charge_kw"] == 2.0
+        assert routes.CreateBatteryRequest(site_id="test-site-id").max_charge_kw == 2.0
+
+    @patch('app.api.routes.mvp_cost_minimiser')
+    @patch('app.api.routes.get_optimiser_inputs')
+    def test_optimise_mvp_falls_back_to_2kw_charge(self, mock_inputs, mock_optimiser, client, mock_user_battery):
+        """With no saved battery row, the optimiser must still see the 2 kW cap."""
+        mock_user_battery.return_value = None
+        mock_inputs.return_value = pd.DataFrame({
+            "period_end": pd.date_range("2025-09-20", periods=4, freq="30min", tz="UTC"),
+            "pv_estimate": [0.0, 0.5, 1.0, 0.3],
+            "price": [15.0, 12.0, 50.0, 20.0],
+            "export_price": [6.0, 4.8, 20.0, 8.0],
+            "demand": [0.5, 0.5, 0.5, 0.5],
+        })
+        mock_optimiser.return_value = pd.DataFrame({
+            "cost_gbp": [1.0, 2.0],
+            "pv_estimate": [0.5, 0.5],
+            "demand": [0.5, 0.5],
+            "grid_import_kwh": [0.0, 0.0],
+            "grid_export_kwh": [0.0, 0.0],
+            "export_price": [6.0, 6.0],
+        })
+
+        response = client.post("/optimise/mvp", json={})
+        assert response.status_code == 200
+        assert mock_optimiser.call_args.kwargs["charge_power_kw"] == 2.0
+
     @patch('app.api.routes.mvp_cost_minimiser')
     @patch('app.api.routes.get_optimiser_inputs')
     def test_optimise_mvp_returns_full_schedule_with_synthetic_flag(self, mock_inputs, mock_optimiser, client):

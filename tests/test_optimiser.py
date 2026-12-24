@@ -53,6 +53,28 @@ class TestOptimiser:
         # Allow small numerical tolerance
         np.testing.assert_allclose(lhs, rhs, rtol=1e-5, atol=1e-6)
 
+    def test_optimiser_2kw_charge_limit_caps_slot_energy(self):
+        """At 2 kW a half-hour slot can absorb at most 1 kWh AC (0.95 stored)."""
+        periods = pd.date_range("2025-09-20", periods=2, freq="30min", tz="UTC")
+        inputs = pd.DataFrame({
+            "period_end": periods,
+            "pv_estimate": [0.0, 0.0],
+            "price": [5.0, 50.0],
+            "export_price": [0.0, 0.0],
+            "demand": [0.0, 1.0],
+        })
+        result = mvp_cost_minimiser(
+            inputs_df=inputs,
+            battery_capacity_kwh=5.0,
+            initial_soc_pct=20.0,
+            min_soc_pct=20.0,
+            max_soc_pct=100.0,
+            charge_power_kw=2.0,
+            discharge_power_kw=3.0,
+        )
+        assert result["batt_charge_kwh"].max() == pytest.approx(1.0, abs=1e-3)
+        assert (result["batt_charge_kwh"] <= 1.0 + 1e-6).all()
+
     def test_optimiser_respects_power_limits(self, sample_solar_df, sample_prices_df, sample_demand_profile, optimiser_params):
         """Test that charge/discharge power limits are respected."""
         inputs = self._build_inputs(sample_solar_df, sample_prices_df, sample_demand_profile)

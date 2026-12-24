@@ -40,7 +40,7 @@ export default function SetupWizard({ onComplete }) {
   const [siteData, setSiteData] = useState({ name: 'Home', timezone: 'Europe/London' })
   const [batteryData, setBatteryData] = useState({
     capacity_kwh: 5.0,
-    max_charge_kw: 3.0,
+    max_charge_kw: 2.0,
     max_discharge_kw: 3.0,
     min_soc_pct: 20.0,
     max_soc_pct: 100.0,
